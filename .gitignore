@@ -12,4 +12,6 @@ wandb/
 test/
 *.csv
 *.npy
-/visinf/home/vimb11/masterthesis/Masterthesis/datasets/*
+datasets/*
+PyTorch-StudioGAN/
+PyTorch-StudioGAN/README.md
