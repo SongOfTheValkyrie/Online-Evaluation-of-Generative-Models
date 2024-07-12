@@ -1,3 +1,5 @@
 .vscode/
 datasets/*
 PyTorch-StudioGAN/
+output/*
+output/
