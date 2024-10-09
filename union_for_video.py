@@ -3,23 +3,17 @@ import torchvision.transforms as transforms
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from prdc import compute_prdc
-import os
 from torch.utils.data import DataLoader
 import torchvision.transforms as transforms
-from tqdm import tqdm
 import torch.nn as nn
-import os
-import numpy as np
 from PIL import Image
 from torch.utils.data import Dataset
-import os
 import cv2
 import torch
-import numpy as np
 import matplotlib.pyplot as plt
-from PIL import Image
+import pandas as pd
 from torch.utils.data import Dataset
-import glob, os
+import glob
 from torchvision import transforms
 import numpy as np
 
@@ -430,51 +424,204 @@ class CustomEmbedder(nn.Module):
         x = x.view(x.size(0), -1)  # Flatten the output from ResNet
         return self.fc(x)  # Transform to desired size
 
-print("Start Stream calculation")
-# Function to get the first 10 video files from a directory
-def get_first_10_videos(directory):
-    video_files = [f for f in os.listdir(directory) if f.endswith(('.npy'))]  # Modify extensions as needed
-    video_files.sort()  # Optional: Sort the list if you need a specific order
-    return video_files[:10]  # Return only the first 10 files
 
-# Specify the desired number of embedding dimensions
-NUM_EMBED = 1000
+def calculate_ground_truth():
 
-# Create an instance of your custom embedder
-CUSTOM_EMBEDDER = CustomEmbedder()
+    ground_truth = {"STREAM-F": [],"STREAM-D":[],"STREAM-T":[] }
+    NUM_EMBED = 1000
+    # Create an instance of your custom embedder
+    CUSTOM_EMBEDDER = CustomEmbedder()
+    # Initialize the STREAM with the specified number of frames and embedding size
+    stream = STREAM(num_frame=16, model=None, num_embed=NUM_EMBED)
 
-# Initialize the STREAM with the specified number of frames and embedding size
-stream = STREAM(num_frame=16, model=None, num_embed=NUM_EMBED)
+    # Assign your custom embedder to the stream
+    stream.embedder = CUSTOM_EMBEDDER
+    real_skewness, real_mean_signal = stream.calculate_skewness(real_save_dir, device='cuda', batch_size=4)
 
-# Assign your custom embedder to the stream
-stream.embedder = CUSTOM_EMBEDDER
-
-real_video_files = get_first_10_videos(real_save_dir)
-# Process real videos
-real_skewness, real_mean_signal = stream.calculate_skewness(real_save_dir, device='cuda', batch_size=4)
-
-# Specify the output file path
-output_file = "results.txt"
-
-# Process generated videos for each directory
-with open(output_file, "w") as f:  # Open the file for writing
     for fake_save_dir in gen_save_dir_prefix:
-        fake_video_files = get_first_10_videos(fake_save_dir)
-        fake_skewness, fake_mean_signal = stream.calculate_skewness(fake_save_dir, device='cuda', batch_size=4)
-        
-        # Compute STREAM-T between real and fake videos (Temporal correlation)
-        stream_T = stream.stream_T(real_skewness, fake_skewness)
-        f.write(f'STREAM-T : {stream_T}\n')
-        print(f'STREAM-T : {stream_T}\n')
-        
-        # Compute STREAM-F (fidelity) and STREAM-D (diversity) between real and fake videos
-        stream_S = stream.stream_S(real_mean_signal, fake_mean_signal)
-        stream_F = stream_S['stream_F']
-        stream_D = stream_S['stream_D']
+            fake_skewness, fake_mean_signal = stream.calculate_skewness(fake_save_dir, device='cuda', batch_size=4)
+            
+            # Compute STREAM-T between real and fake videos (Temporal correlation)
+            stream_T = stream.stream_T(real_skewness, fake_skewness)
+            print(f'STREAM-T : {stream_T}\n')
+            
+            # Compute STREAM-F (fidelity) and STREAM-D (diversity) between real and fake videos
+            stream_S = stream.stream_S(real_mean_signal, fake_mean_signal)
+            stream_F = stream_S['stream_F']
+            stream_D = stream_S['stream_D']
 
-        f.write(f'STREAM-F : {stream_F}\n')
-        f.write(f'STREAM-D : {stream_D}\n\n')  # Add a new line for better readability
-        print(f'STREAM-F : {stream_F}\n')
-        print(f'STREAM-D : {stream_D}\n\n')
+            ground_truth["STREAM-F"].append(stream_F)
+            ground_truth["STREAM-D"].append(stream_D)
+            ground_truth["STREAM-T"].append(stream_T)
 
-print(f"Results saved to {output_file}")
+            print(f'STREAM-F : {stream_F}\n')
+            print(f'STREAM-D : {stream_D}\n\n')
+    return ground_truth
+
+#change this to STREAM-D
+def compute_expected_stream_D(real_features, gen_features_list, stream):
+    all_gen_features = np.concatenate(gen_features_list, axis=0)
+    
+    # Compute STREAM-D for each generated dataset
+    real_mean_signal = stream.calculate_skewness(real_features, device='cuda')[1]  # Only need mean_signal
+    expected_D_list = []
+    
+    for gen_features in gen_features_list:
+        gen_mean_signal = stream.calculate_skewness(gen_features, device='cuda')[1]
+        stream_S = stream.stream_S(real_mean_signal, gen_mean_signal)
+        expected_D_list.append(stream_S['stream_D'])  # Store STREAM-D for each generated dataset
+    
+    expected_D = np.mean(expected_D_list)  # Average STREAM-D across all generated datasets
+    return expected_D
+
+
+# Replace ucb_stream_coverage with STREAM-D logic
+def ucb_stream_D(counts, t_samples, real_features, gen_features, stream, arm, C=0.01, delta=0.1):
+    real_mean_signal = stream.calculate_skewness(real_features, device='cuda')[1]
+    gen_mean_signal = stream.calculate_skewness(gen_features, device='cuda')[1]
+    
+    # Calculate exploration term
+    exploration_term = (C * np.log((t_samples[arm] + 1) / delta) / (t_samples[arm] + 1))
+    
+    # Calculate STREAM-D between real and generated features
+    stream_S = stream.stream_S(real_mean_signal, gen_mean_signal)
+    stream_D = stream_S['stream_D']  # Get diversity
+    
+    # Add exploration term
+    stream_D_ucb_value = stream_D + exploration_term
+    
+    return stream_D_ucb_value
+
+def combined_ucb_select_arm(counts, t_samples, gen_features_list, real_features, stream, alpha, n_arms):
+    ucb_values = np.zeros(n_arms)
+    stream_D_ucb_values = np.zeros(n_arms)  # Store STREAM-D UCB values
+
+    for i in range(n_arms):
+        if counts[i] == 0:
+            return i, i  # Return early if the arm hasn't been pulled yet
+
+        # Calculate the UCB value for STREAM-D
+        gen_features = gen_features_list[i]
+        stream_D_ucb_value = ucb_stream_D(counts, t_samples, real_features, gen_features, stream, i, alpha)
+        stream_D_ucb_values[i] = stream_D_ucb_value  # Store UCB value
+    
+    # Normalize UCB values before combining (optional)
+    if np.max(stream_D_ucb_values) > 0:
+        stream_D_ucb_values /= np.max(stream_D_ucb_values)
+    
+    ucb_values = stream_D_ucb_values  # Use STREAM-D values
+
+    # Return the arm based on the UCB values
+    return np.argmax(ucb_values), np.argmax(stream_D_ucb_values)
+
+
+import os
+import matplotlib.pyplot as plt
+
+
+def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, number_of_samples=20, save_dir="plots"):
+    n_arms = len(gen_features_list)
+    counts = np.zeros(n_arms)
+    total_stream_D = np.zeros(n_arms)
+    total_samples_per_arm = np.zeros(n_arms)
+    total_regret_ucb_stream_D = 0
+    ucb_regret_history_stream_D = []
+    ucb_selected_arms = []
+    cumulative_rewards_stream_D = []
+    mean_rewards_stream_D = []
+    instantaneous_regrets_stream_D = []
+    metric_differences_stream_D = []
+    cumulative_metrics_stream_D = np.zeros(n_arms)
+
+    # Ensure the save directory exists
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    # Initialize a list to store all generated features selected for each arm
+    cumulative_gen_features = [[] for _ in range(n_arms)]
+    total_samples_per_arm = np.zeros(n_arms)
+
+    # Initialize your STREAM model
+    NUM_EMBED = 1000
+    CUSTOM_EMBEDDER = CustomEmbedder()
+    stream = STREAM(num_frame=16, model=None, num_embed=NUM_EMBED)
+    stream.embedder = CUSTOM_EMBEDDER
+    expected_stream_D = np.mean(ground_truth["STREAM-D"])
+    
+
+    for t in range(n_rounds):
+        arm, best_stream_D_arm = combined_ucb_select_arm(
+        counts,                       # counts array
+        total_samples_per_arm,         # total number of samples pulled from each arm
+        cumulative_gen_features,       # the list of generated features for each arm
+        real_features,                 # real feature data
+        stream,                        # the STREAM model instance
+        alpha,                         # exploration/exploitation balance
+        n_arms                         # number of arms
+    )
+        print(gen_features_list)
+        start_idx = int(total_samples_per_arm[arm])
+        end_idx = start_idx + number_of_samples
+        if end_idx > len(gen_features_list[arm]):
+            end_idx = len(gen_features_list[arm])
+
+        gen_features_subset = gen_features_list[arm][start_idx:end_idx]
+        cumulative_gen_features[arm].extend(gen_features_subset)
+        cumulative_gen_features_array = np.array(cumulative_gen_features[arm])
+
+        total_samples_per_arm[arm] += number_of_samples
+
+        stream_D = ucb_stream_D(counts, total_samples_per_arm, real_features, cumulative_gen_features_array, stream, arm)
+        cumulative_metrics_stream_D[arm] = ((counts[arm] - 1) * cumulative_metrics_stream_D[arm] + stream_D) / counts[arm]
+        cumulative_reward_stream_D = cumulative_metrics_stream_D[arm]
+
+        regret_stream_D = max(ground_truth["STREAM-D"]) - cumulative_reward_stream_D
+        total_regret_ucb_stream_D += regret_stream_D
+        ucb_regret_history_stream_D.append(total_regret_ucb_stream_D)
+        ucb_selected_arms.append(arm)
+
+        mean_reward_stream_D = np.sum(total_stream_D) / (t + 1)
+        cumulative_rewards_stream_D.append(cumulative_reward_stream_D)
+        mean_rewards_stream_D.append(mean_reward_stream_D)
+        instantaneous_regrets_stream_D.append(regret_stream_D)
+        metric_difference_stream_D = abs(expected_stream_D - cumulative_reward_stream_D)
+        metric_differences_stream_D.append(metric_difference_stream_D)
+
+    # Save the plots
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), ucb_regret_history_stream_D, label="Cumulative Regret (STREAM-D)")
+    plt.plot(range(n_rounds), cumulative_rewards_stream_D, label="Cumulative Reward (STREAM-D)")
+    plt.xlabel("Rounds")
+    plt.ylabel("Cumulative Regret/Reward")
+    plt.title("UCB Performance on STREAM-D")
+    plt.legend()
+    plt.grid(True)
+    plt.savefig(os.path.join(save_dir, "stream_d_ucb_performance.png"))
+    plt.close()
+
+    results_df = pd.DataFrame({
+        'Round': range(n_rounds),
+        'Selected_Arm': ucb_selected_arms,
+        'Cumulative_Regret_STREAM_D': ucb_regret_history_stream_D,
+        'Cumulative_Reward_STREAM_D': cumulative_rewards_stream_D,
+        'Mean_Reward_STREAM_D': mean_rewards_stream_D,
+        'Metric_Difference_STREAM_D': metric_differences_stream_D
+    })
+    results_df.to_csv(os.path.join(save_dir, "stream_d_ucb_results.csv"), index=False)
+
+    return results_df
+# Ground truth for STREAM-D
+ground_truth = calculate_ground_truth()
+    
+
+("Let's UCB!")
+run_ucb(
+    real_features=real_save_dir,
+    gen_features_list=gen_save_dir_prefix, 
+    n_rounds=5,        
+    alpha=0.25,          
+    M=20,               
+    number_of_samples=20,  
+    save_dir="plots"     # Directory to save the images
+)
+
