@@ -75,6 +75,44 @@ imagenet_main_dir = '/fastdata/vimb11/UCF101/UCF-101'
 all_imagenet_paths = get_directory_paths(imagenet_main_dir)
 real_videos_paths = all_imagenet_paths[2:] 
 
+class ArrayDataset(Dataset):
+    def __init__(self, video_data_array):
+        # The array should be in shape (num_videos, num_frames, height, width, channels)
+        self.video_data_array = video_data_array
+        self.preprocess = transforms.Compose([
+            transforms.Resize(224),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
+    
+    def __len__(self):
+        return len(self.video_data_array)
+    
+    def __getitem__(self, idx):
+        vid_data = self.video_data_array[idx]  # Get the video data at index `idx`
+        processed_frames = []
+
+        for i, image in enumerate(vid_data):
+            image_uint8 = image.astype(np.uint8)
+            
+            if image_uint8.shape[0] == 3 and image_uint8.shape[1] == 299 and image_uint8.shape[2] == 299:
+                # Reorder dimensions from (3, 299, 299) to (299, 299, 3)
+                image_uint8 = np.transpose(image_uint8, (1, 2, 0))
+                
+            # Convert the frame using cv2 instead of PIL
+            image_bgr = cv2.cvtColor(image_uint8, cv2.COLOR_RGB2BGR)  # Convert RGB to BGR for OpenCV
+            resized_image = cv2.resize(image_bgr, (224, 224))  # Resize to match expected input size
+            
+            # Convert the resized frame from NumPy array to PIL Image
+            pil_image = Image.fromarray(resized_image)
+            processed_image = self.preprocess(pil_image)
+            processed_frames.append(processed_image)
+
+        # Stack all processed frames into a single tensor
+        vid_tensor = torch.stack(processed_frames)
+        return vid_tensor
+
+
 class STREAM :
     def __init__(self, num_frame, model=None, num_embed=None) :
         # number of frame per video
@@ -132,7 +170,58 @@ class STREAM :
         
         return cm_3 / (torch.sqrt(A_norm) * torch.sqrt(cm_2)), M
     
-    def calculate_skewness(self, vid_dir, device='cpu', batch_size=16, num_workers=4) :
+    def calculate_skewness_from_array(self, video_data_array, device='cpu', batch_size=48, num_workers=4):
+        '''
+        Calculate skewness and mean signal directly from a pre-loaded NumPy array.
+        
+        video_data_array: A NumPy array of shape (num_videos, num_frames, height, width, channels) 
+                        containing the loaded video data.
+        '''
+        embedder = self.embedder
+        embedder.eval()
+        embedder = embedder.to(device)
+        embedder.requires_grad_ = False
+        
+        print('Calculating Skewness from: ',len(video_data_array),' videos')
+        
+        dataset = ArrayDataset(video_data_array)  # Use a modified dataset class for NumPy arrays
+        loader = DataLoader(
+            dataset=dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=num_workers
+        )
+        
+        skewness, mean_signal = [], []
+
+        for i, batch in enumerate(loader):
+            try:
+                b, f, c, h, w = batch.shape[:]
+                imgs = batch.view(-1, c, h, w).to(device)
+
+                with torch.no_grad():
+                    # Try embedding calculation
+                    embeds = embedder(imgs).view(b, f, -1)
+                    for embed in embeds:
+                        sk, ms = self._calculate_skewness(embed)
+                        skewness.append(sk.cpu())
+                        mean_signal.append(ms.cpu())
+
+            except TypeError as e:
+                print(f"Skipping batch {i} due to TypeError: {e}")
+                continue
+
+            except Exception as e:
+                print(f"Error with batch {i}: {e}")
+                continue
+
+        if skewness and mean_signal:
+            skewness = torch.stack(skewness)
+            mean_signal = torch.stack(mean_signal)
+
+        return skewness, mean_signal
+
+    def calculate_skewness(self, vid_dir, device='cpu', batch_size=48, num_workers=4) :
         '''
         <vid_dir>
         ├── vid_00000.npy
@@ -162,7 +251,7 @@ class STREAM :
         
         skewness, mean_signal = [], []
 
-        for i, batch in enumerate(tqdm(loader)):
+        for i, batch in enumerate(loader):
                 try:
                     b, f, c, h, w = batch.shape[:]
                     
@@ -382,8 +471,6 @@ class VidDataset(Dataset) :
             # Check the number of channels in the image
             
             if image_uint8.shape[0] == 3 and image_uint8.shape[1] == 299 and image_uint8.shape[2] == 299:
-                # Reorder dimensions from (3, 299, 299) to (299, 299, 3)
-                ("hier stimmt was nicht! konvertieren!",image_uint8.shape)
                 image_uint8 = np.transpose(image_uint8, (1, 2, 0))
             # Convert the frame using cv2 instead of PIL
             image_bgr = cv2.cvtColor(image_uint8, cv2.COLOR_RGB2BGR)  # Convert RGB to BGR for OpenCV
@@ -397,6 +484,7 @@ class VidDataset(Dataset) :
         # Stack all processed frames into a single tensor
         vid_tensor = torch.stack(processed_frames)
         return vid_tensor
+    
 # Directory to save real videos as .npy files
 real_save_dir = "/fastdata/vimb11/UCF101/npyfiles"  # Change to your desired directory
 gen_save_dir_prefix = [
@@ -436,14 +524,14 @@ def calculate_ground_truth():
 
     # Assign your custom embedder to the stream
     stream.embedder = CUSTOM_EMBEDDER
-    real_skewness, real_mean_signal = stream.calculate_skewness(real_save_dir, device='cuda', batch_size=4)
+    real_skewness, real_mean_signal = stream.calculate_skewness(real_save_dir, device='cuda', batch_size=48)
 
     for fake_save_dir in gen_save_dir_prefix:
-            fake_skewness, fake_mean_signal = stream.calculate_skewness(fake_save_dir, device='cuda', batch_size=4)
+            fake_skewness, fake_mean_signal = stream.calculate_skewness(fake_save_dir, device='cuda', batch_size=48)
             
             # Compute STREAM-T between real and fake videos (Temporal correlation)
-            stream_T = stream.stream_T(real_skewness, fake_skewness)
-            print(f'STREAM-T : {stream_T}\n')
+            #stream_T = stream.stream_T(real_skewness, fake_skewness)
+            #print(f'STREAM-T : {stream_T}\n')
             
             # Compute STREAM-F (fidelity) and STREAM-D (diversity) between real and fake videos
             stream_S = stream.stream_S(real_mean_signal, fake_mean_signal)
@@ -452,7 +540,7 @@ def calculate_ground_truth():
 
             ground_truth["STREAM-F"].append(stream_F)
             ground_truth["STREAM-D"].append(stream_D)
-            ground_truth["STREAM-T"].append(stream_T)
+            #ground_truth["STREAM-T"].append(stream_T)
 
             print(f'STREAM-F : {stream_F}\n')
             print(f'STREAM-D : {stream_D}\n\n')
@@ -476,50 +564,91 @@ def compute_expected_stream_D(real_features, gen_features_list, stream):
 
 
 # Replace ucb_stream_coverage with STREAM-D logic
-def ucb_stream_D(counts, t_samples, real_features, gen_features, stream, arm, C=0.01, delta=0.1):
-    real_mean_signal = stream.calculate_skewness(real_features, device='cuda')[1]
-    gen_mean_signal = stream.calculate_skewness(gen_features, device='cuda')[1]
+def calculate_stream_D(counts,real_mean_signal, t_samples, real_features, gen_features, stream, arm, C=0.5, delta=0.0001):
     
-    # Calculate exploration term
-    exploration_term = (C * np.log((t_samples[arm] + 1) / delta) / (t_samples[arm] + 1))
+     # Determine if gen_features is a path or pre-loaded array
+    if isinstance(gen_features, str):  # If it's a path (directory)
+        gen_mean_signal = stream.calculate_skewness(gen_features, device='cuda')[1]
+    elif isinstance(gen_features, np.ndarray):  # If it's a NumPy array
+        gen_mean_signal = stream.calculate_skewness_from_array(gen_features, device='cuda')[1]
+    else:
+        raise ValueError("gen_features must be either a file path (string) or a NumPy array.")
     
     # Calculate STREAM-D between real and generated features
     stream_S = stream.stream_S(real_mean_signal, gen_mean_signal)
     stream_D = stream_S['stream_D']  # Get diversity
     
     # Add exploration term
-    stream_D_ucb_value = stream_D + exploration_term
+    stream_D_ucb_value = stream_D 
     
     return stream_D_ucb_value
 
-def combined_ucb_select_arm(counts, t_samples, gen_features_list, real_features, stream, alpha, n_arms):
+import numpy as np
+
+def ucb_calculation(i,gen_features_list,gen_mean_signal_cache,stream,real_mean_signal,t_samples,delta,stream_D_ucb_values,M,C):
+            # Get the generated features for the ith arm
+            gen_features = gen_features_list[i]
+            gen_mean_signal = stream.calculate_skewness_from_array(gen_features, device='cuda')[1]
+            gen_mean_signal_cache[i] = gen_mean_signal  # Cache the result
+        
+            if real_mean_signal.shape[0] != gen_mean_signal.shape[0]:
+                gen_mean_signal = gen_mean_signal.mean(dim=0, keepdim=True).repeat(real_mean_signal.shape[0], 1)
+
+            # Calculate V_i as the difference between real and generated signals
+            V_i = np.abs(real_mean_signal - gen_mean_signal)
+            threshold = V_i.cpu().numpy().mean()
+
+
+            V_i_binary = (V_i > threshold).float()  # Binary indicator based on threshold
+            # 1. Calculate the diversity term: (1 - V_i^M) for each sample
+            diversity_term = 1 - np.power(V_i_binary, M)
+            # Normalize the diversity term across arms
+            diversity_term = (diversity_term - torch.min(diversity_term)) / (torch.max(diversity_term) - torch.min(diversity_term) + 1e-5)
+
+            # 2. Calculate the exploration term
+            exploration_term = (C * np.log((t_samples[i] + 1) / delta) / (t_samples[i] + 1))
+            print("diversity term",torch.mean(diversity_term))
+            print("exploration term ", exploration_term)
+
+            # Compute the UCB-STREAM-D value
+            stream_D_ucb_value = torch.mean(diversity_term) - exploration_term  # Penalize frequent arms
+            stream_D_ucb_values[i] = stream_D_ucb_value  
+          
+            return stream_D_ucb_values
+
+def combined_ucb_select_arm(ucb_stream_values,arm,counts, real_mean_signal, t_samples, gen_features_list, real_features, stream, alpha, n_arms, C=0.5, delta=0.0001, M=500, gen_mean_signal_cache=None):
     ucb_values = np.zeros(n_arms)
-    stream_D_ucb_values = np.zeros(n_arms)  # Store STREAM-D UCB values
 
-    for i in range(n_arms):
-        if counts[i] == 0:
-            return i, i  # Return early if the arm hasn't been pulled yet
+    if 0 in counts:
+        print("not all arms explored now.")
+        for i in range(n_arms):
+            if counts[i] == 0:
+                return i, ucb_stream_values, gen_mean_signal_cache  # Return early if the arm hasn't been pulled yet
 
-        # Calculate the UCB value for STREAM-D
-        gen_features = gen_features_list[i]
-        stream_D_ucb_value = ucb_stream_D(counts, t_samples, real_features, gen_features, stream, i, alpha)
-        stream_D_ucb_values[i] = stream_D_ucb_value  # Store UCB value
-    
-    # Normalize UCB values before combining (optional)
-    if np.max(stream_D_ucb_values) > 0:
-        stream_D_ucb_values /= np.max(stream_D_ucb_values)
-    
-    ucb_values = stream_D_ucb_values  # Use STREAM-D values
+            ucb_stream_values=ucb_calculation(i,gen_features_list,gen_mean_signal_cache,stream,real_mean_signal,t_samples,delta,ucb_stream_values,M,C)
+    else:
+            print("calculate skewness from arm ",arm)
+            # Get the generated features for the ith arm
+            ucb_stream_values=ucb_calculation(arm,gen_features_list,gen_mean_signal_cache,stream,real_mean_signal,t_samples,delta,ucb_stream_values,M,C)
 
-    # Return the arm based on the UCB values
-    return np.argmax(ucb_values), np.argmax(stream_D_ucb_values)
+
+    print("UCB values:", ucb_stream_values)
+
+    # Return the arm based on the UCB values and the cached mean signals
+    return np.argmax(ucb_stream_values), ucb_stream_values, gen_mean_signal_cache
 
 
 import os
+import numpy as np
 import matplotlib.pyplot as plt
+import pandas as pd
 
+import numpy as np
+import os
+import matplotlib.pyplot as plt
+import pandas as pd
 
-def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, number_of_samples=20, save_dir="plots"):
+def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, number_of_samples=10, save_dir="plots"):
     n_arms = len(gen_features_list)
     counts = np.zeros(n_arms)
     total_stream_D = np.zeros(n_arms)
@@ -532,6 +661,9 @@ def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, n
     instantaneous_regrets_stream_D = []
     metric_differences_stream_D = []
     cumulative_metrics_stream_D = np.zeros(n_arms)
+    
+    # Array to store the Stream-D results for each arm
+    stream_D_results = np.zeros(n_arms)
 
     # Ensure the save directory exists
     if not os.path.exists(save_dir):
@@ -540,52 +672,93 @@ def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, n
     # Initialize a list to store all generated features selected for each arm
     cumulative_gen_features = [[] for _ in range(n_arms)]
     total_samples_per_arm = np.zeros(n_arms)
+    arm = -1
+    
+    # Cache for storing loaded `.npy` files for each arm
+    loaded_gen_features = [None] * n_arms  # None initially, we will load features in chunks
 
     # Initialize your STREAM model
     NUM_EMBED = 1000
     CUSTOM_EMBEDDER = CustomEmbedder()
     stream = STREAM(num_frame=16, model=None, num_embed=NUM_EMBED)
     stream.embedder = CUSTOM_EMBEDDER
-    expected_stream_D = np.mean(ground_truth["STREAM-D"])
-    
+    #expected_stream_D = np.mean(ground_truth["STREAM-D"])
+    real_mean_signal = stream.calculate_skewness(real_features, device='cuda')[1]
 
+    # Initialize cache for storing generated mean signals
+    gen_mean_signal_cache = [None] * n_arms
+    ucb_stream_values = np.zeros(n_arms) 
+    print(ucb_stream_values)
+    
     for t in range(n_rounds):
-        arm, best_stream_D_arm = combined_ucb_select_arm(
-        counts,                       # counts array
-        total_samples_per_arm,         # total number of samples pulled from each arm
-        cumulative_gen_features,       # the list of generated features for each arm
-        real_features,                 # real feature data
-        stream,                        # the STREAM model instance
-        alpha,                         # exploration/exploitation balance
-        n_arms                         # number of arms
-    )
-        print(gen_features_list)
+        print(f"Round {t+1}")
+        
+        # Pass the cache to the combined UCB select arm function
+        arm, ucb_stream_values, gen_mean_signal_cache = combined_ucb_select_arm(
+            ucb_stream_values,
+            arm,
+            counts,                       # counts array
+            real_mean_signal,
+            total_samples_per_arm,         # total number of samples pulled from each arm
+            cumulative_gen_features,       # the list of generated features for each arm
+            real_features,                 # real feature data
+            stream,                        # the STREAM model instance
+            alpha,                         # exploration/exploitation balance
+            n_arms,                        # number of arms
+            gen_mean_signal_cache=gen_mean_signal_cache  # Pass the cache
+        )
+        print("picked arm ", arm)
+
+        # Check if the features for the selected arm are already loaded
+        if loaded_gen_features[arm] is None:
+            # Load all `.npy` files for this arm once (we only load once per arm)
+            npy_files = sorted([os.path.join(gen_features_list[arm], f) for f in os.listdir(gen_features_list[arm]) if f.endswith('.npy')])
+            loaded_gen_features[arm] = [np.load(npy_file) for npy_file in npy_files]
+
+        # Select the next `number_of_samples` from the loaded features for the selected arm
         start_idx = int(total_samples_per_arm[arm])
         end_idx = start_idx + number_of_samples
-        if end_idx > len(gen_features_list[arm]):
-            end_idx = len(gen_features_list[arm])
+        
+        if end_idx > len(loaded_gen_features[arm]):
+            end_idx = len(loaded_gen_features[arm])
 
-        gen_features_subset = gen_features_list[arm][start_idx:end_idx]
+        gen_features_subset = loaded_gen_features[arm][start_idx:end_idx]
+
+        # Accumulate the features for the selected arm
         cumulative_gen_features[arm].extend(gen_features_subset)
         cumulative_gen_features_array = np.array(cumulative_gen_features[arm])
 
+        # Update the total number of samples pulled for this arm
         total_samples_per_arm[arm] += number_of_samples
+        print("total_samples: ", total_samples_per_arm)
+        
+        # Calculate STREAM-D
+        stream_D = calculate_stream_D(counts, real_mean_signal, total_samples_per_arm, real_features, cumulative_gen_features_array, stream, arm)
+        
 
-        stream_D = ucb_stream_D(counts, total_samples_per_arm, real_features, cumulative_gen_features_array, stream, arm)
+        # Save the current stream_D value for this arm and round
+        stream_D_results[arm] = stream_D
+        print("Stream-D", stream_D_results)
+        counts[arm] += 1
         cumulative_metrics_stream_D[arm] = ((counts[arm] - 1) * cumulative_metrics_stream_D[arm] + stream_D) / counts[arm]
         cumulative_reward_stream_D = cumulative_metrics_stream_D[arm]
 
-        regret_stream_D = max(ground_truth["STREAM-D"]) - cumulative_reward_stream_D
-        total_regret_ucb_stream_D += regret_stream_D
+        #regret_stream_D = max(ground_truth["STREAM-D"]) - cumulative_reward_stream_D
+        #total_regret_ucb_stream_D += regret_stream_D
         ucb_regret_history_stream_D.append(total_regret_ucb_stream_D)
         ucb_selected_arms.append(arm)
 
         mean_reward_stream_D = np.sum(total_stream_D) / (t + 1)
         cumulative_rewards_stream_D.append(cumulative_reward_stream_D)
         mean_rewards_stream_D.append(mean_reward_stream_D)
-        instantaneous_regrets_stream_D.append(regret_stream_D)
-        metric_difference_stream_D = abs(expected_stream_D - cumulative_reward_stream_D)
-        metric_differences_stream_D.append(metric_difference_stream_D)
+        #instantaneous_regrets_stream_D.append(regret_stream_D)
+        #metric_difference_stream_D = abs(expected_stream_D - cumulative_reward_stream_D)
+        #metric_differences_stream_D.append(metric_difference_stream_D)
+
+    # Save the Stream-D results array
+    stream_d_results_path = os.path.join(save_dir, "stream_d_results.csv")
+    np.savetxt(stream_d_results_path, stream_D_results, delimiter=",")
+    print(f"Stream-D results saved at {stream_d_results_path}")
 
     # Save the plots
     plt.figure(figsize=(12, 6))
@@ -599,29 +772,31 @@ def run_ucb(real_features, gen_features_list, n_rounds=100, alpha=0.25, M=250, n
     plt.savefig(os.path.join(save_dir, "stream_d_ucb_performance.png"))
     plt.close()
 
+    # Save results as CSV
     results_df = pd.DataFrame({
         'Round': range(n_rounds),
         'Selected_Arm': ucb_selected_arms,
         'Cumulative_Regret_STREAM_D': ucb_regret_history_stream_D,
         'Cumulative_Reward_STREAM_D': cumulative_rewards_stream_D,
-        'Mean_Reward_STREAM_D': mean_rewards_stream_D,
-        'Metric_Difference_STREAM_D': metric_differences_stream_D
+        'Mean_Reward_STREAM_D': mean_rewards_stream_D
     })
-    results_df.to_csv(os.path.join(save_dir, "stream_d_ucb_results.csv"), index=False)
+    savingpath = os.path.join(save_dir, "stream_d_ucb_results.csv")
+    results_df.to_csv(savingpath, index=False)
+    print("Results saved at ", savingpath)
 
     return results_df
+
+
 # Ground truth for STREAM-D
-ground_truth = calculate_ground_truth()
-    
+#ground_truth = calculate_ground_truth()
 
 ("Let's UCB!")
 run_ucb(
     real_features=real_save_dir,
     gen_features_list=gen_save_dir_prefix, 
-    n_rounds=5,        
+    n_rounds=20,        
     alpha=0.25,          
-    M=20,               
-    number_of_samples=20,  
+    M=50,               
+    number_of_samples=10,  
     save_dir="plots"     # Directory to save the images
 )
-
