@@ -1,0 +1,533 @@
+import os
+import torch
+import torchvision.transforms as transforms
+from torchvision.datasets import ImageFolder
+from torch.utils.data import DataLoader
+import torchvision.models as models
+import numpy as np
+import pandas as pd
+from PIL import Image, ImageFilter, UnidentifiedImageError
+from torch.utils.data import Dataset
+import random
+import cv2
+
+# Paths to your directories for real and generated images
+real_images_path = '/fastdata/vimb11/kaggle/ffhq256/'
+generated_image_dirs = [
+    '/fastdata/vimb11/generated_images/ffhq256-efficient-vdvae/',
+    '/fastdata/vimb11/generated_images/ffhq256-projected-gan/',
+    '/fastdata/vimb11/generated_images/ffhq256-ldm/',
+    '/fastdata/vimb11/generated_images/ffhq256-stylenat/',
+    '/fastdata/vimb11/generated_images/ffhq256-insgen/',
+    '/fastdata/vimb11/generated_images/ffhq256-stylegan-xl/'
+]
+# Directory to save the plots
+save_dir = "/visinf/home/vimb11/masterthesis/Masterthesis/output/"
+
+class ImageFolderWithoutClass(Dataset):
+    def __init__(self, root, transform=None, sample_size=5000, blur_percentage=0):
+        self.root = root
+        self.transform = transform
+        self.sample_size = sample_size
+        self.blur_percentage = blur_percentage
+        self.image_paths = [os.path.join(root, fname) for fname in os.listdir(root) if fname.endswith(('png', 'jpg', 'jpeg'))]
+
+        # Randomly sample images if there are more than sample_size images
+        if len(self.image_paths) > self.sample_size:
+            self.image_paths = random.sample(self.image_paths, self.sample_size)
+
+        # Determine which images to blur
+        self.blur_indices = set(random.sample(range(len(self.image_paths)), int(self.blur_percentage * len(self.image_paths))))
+
+    def __len__(self):
+        return len(self.image_paths)
+
+    def __getitem__(self, idx):
+        img_path = self.image_paths[idx]
+        try:
+            image = Image.open(img_path).convert('RGB')
+        except (OSError, UnidentifiedImageError, IOError):
+            # Return a black image if the original one is corrupted
+            image = Image.new('RGB', (256, 256), (0, 0, 0))
+        
+        if idx in self.blur_indices:
+            image = image.filter(ImageFilter.GaussianBlur(radius=5))
+
+        if self.transform:
+            image = self.transform(image)
+        return image, 0
+    
+    # Define transformation
+transform = transforms.Compose([
+    transforms.Resize((299, 299)),  # InceptionV3 input size
+    transforms.ToTensor(),
+    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+])
+
+# Load real dataset using the custom dataset class
+real_dataset = ImageFolderWithoutClass(root=real_images_path, transform=transform, sample_size=1000)
+real_loader = DataLoader(real_dataset, batch_size=32, shuffle=False)
+
+# Load generated datasets using the custom dataset class with blurring
+blur_percentages = [0.1, 0.25, 0.4, 0.55, 0.7, 0.85]  # 10% for the first architecture, +15% for each subsequent one
+gen_datasets = [ImageFolderWithoutClass(root=gen_dir, transform=transform, sample_size=5000, blur_percentage=blur) for gen_dir, blur in zip(generated_image_dirs, blur_percentages)]
+gen_loaders = [DataLoader(gen_dataset, batch_size=32, shuffle=False) for gen_dataset in gen_datasets]
+
+
+def compute_variance_of_laplacian(image):
+    image_np = image.permute(1, 2, 0).numpy()  # Convert to (height, width, channels)
+    image_np = cv2.convertScaleAbs(image_np, alpha=(255.0 / image_np.max()))  # Convert to uint8
+    image_gray = cv2.cvtColor(image_np, cv2.COLOR_RGB2GRAY)
+    return cv2.Laplacian(image_gray, cv2.CV_64F).var()
+
+def calculate_laplacian_variance(dataset, num_images=200):
+    indices = random.sample(range(len(dataset)), num_images)
+    variances = []
+    for idx in indices:
+        image = dataset[idx]
+        variance = compute_variance_of_laplacian(image[0])
+        variances.append(variance)
+    return variances
+
+# Load one fully blurred dataset for comparison
+fully_blurred = [1, 1, 1, 1, 1]
+gen_datasets_fully_blurred = [ImageFolderWithoutClass(root=gen_dir, transform=transform, sample_size=200, blur_percentage=blur) for gen_dir, blur in zip(generated_image_dirs, fully_blurred)]
+gen_loaders_fully_blurred = [DataLoader(gen_dataset, batch_size=32, shuffle=False) for gen_dataset in gen_datasets_fully_blurred]
+
+# Load datasets without blurring
+gen_datasets_without = [ImageFolderWithoutClass(root=gen_dir, transform=transform, sample_size=200) for gen_dir in generated_image_dirs]
+gen_loaders_without = [DataLoader(gen_dataset, batch_size=32, shuffle=False) for gen_dataset in gen_datasets_without]
+
+# Calculate variances for blurred and unblurred datasets
+blurred_variances = []
+for dataset in gen_datasets_fully_blurred:
+    blurred_variances.extend(calculate_laplacian_variance(dataset))
+
+unblurred_variances = []
+for dataset in gen_datasets_without:
+    unblurred_variances.extend(calculate_laplacian_variance(dataset))
+
+# Create a DataFrame for comparison
+data = {
+    'Variance of Laplacian': unblurred_variances + blurred_variances,
+    'Blurred': ['No'] * len(unblurred_variances) + ['Yes'] * len(blurred_variances)
+}
+
+blurred_information_dataframe = pd.DataFrame(data)
+
+# Find the blurred image with the lowest Laplacian variance
+min_blurred_row = blurred_information_dataframe[blurred_information_dataframe['Blurred'] == 'No'].nsmallest(1, 'Variance of Laplacian')
+max_unblurred_row = blurred_information_dataframe[blurred_information_dataframe['Blurred'] == 'Yes'].nlargest(1, 'Variance of Laplacian')
+min_blurred_row, max_unblurred_row
+
+model = models.inception_v3(pretrained=True)
+model.fc = torch.nn.Identity()  
+model.eval()
+model = model.cuda()
+
+def extract_features_and_save_images(loader):
+    features = []
+    images = []
+    with torch.no_grad():
+        for batch, _ in loader:
+            batch = batch.cuda()
+            feat = model(batch)
+            features.append(feat.cpu())
+            images.append(batch.cpu())
+    return torch.cat(features), torch.cat(images)
+
+# Extract features and images for real images
+real_features, real_images = extract_features_and_save_images(real_loader)
+
+# Extract features and images for generated images
+gen_features_list = []
+gen_images_list = []
+for loader in gen_loaders:
+    features, images = extract_features_and_save_images(loader)
+    gen_features_list.append(features)
+    gen_images_list.append(images)
+
+# source: https://github.com/clovaai/generative-evaluation-prdc
+from prdc import compute_prdc
+# source: https://jamesrledoux.com/algorithms/bandit-algorithms-epsilon-ucb-exp-python/
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+def epsilon_greedy_policy(df, arms, epsilon):
+    explore = np.random.binomial(1, epsilon)
+    if explore == 1 or len(df) == 0:
+        return np.random.choice(arms)
+    else:
+        scores = df.groupby('Selected_Arm')['Reward'].mean()
+        return scores.idxmax()
+
+def run_epsilon_greedy(real_features, gen_features_list, metric_type, n_rounds=10000, epsilon=0.1):
+    n_arms = len(gen_features_list)
+    
+    counts = np.zeros(n_arms)
+    total_rewards = np.zeros(n_arms)
+    total_regret_eg = 0
+    eg_regret_history = []
+    eg_selected_arms = []
+    cumulative_rewards = []
+    mean_rewards = []
+
+    # Determine best possible reward dynamically based on the metric type
+    best_possible_reward = 1.0  # Initial assumption for recall or other normalized metrics
+
+    history = pd.DataFrame(columns=['Round', 'Selected_Arm', 'Reward'])
+
+    for t in range(n_rounds):
+        arm = epsilon_greedy_policy(history[history['Round'] <= t], np.arange(n_arms), epsilon)
+        
+        # Select a random subset of 20 images from the pre-extracted features
+        gen_features = gen_features_list[arm]
+        if len(gen_features) > 20:
+            subset_indices = np.random.choice(len(gen_features), 20, replace=False)
+            gen_features_subset = gen_features[subset_indices]
+        else:
+            gen_features_subset = gen_features
+        
+        metrics = compute_prdc(real_features=real_features, fake_features=gen_features_subset, nearest_k=5)
+        reward = metrics[metric_type]
+        
+        # Adjust best_possible_reward if needed
+        if reward > best_possible_reward:
+            best_possible_reward = reward
+        
+        history = pd.concat([history, pd.DataFrame({'Round': [t], 'Selected_Arm': [arm], 'Reward': [reward]})], ignore_index=True)
+        
+        counts[arm] += 1
+        total_rewards[arm] += reward
+
+        regret = best_possible_reward - reward
+        total_regret_eg += regret
+        eg_regret_history.append(total_regret_eg)
+        eg_selected_arms.append(arm)
+        
+        cumulative_reward = np.sum(total_rewards)
+        mean_reward = cumulative_reward / (t + 1)
+        cumulative_rewards.append(cumulative_reward)
+        mean_rewards.append(mean_reward)
+
+        # Debugging: Print intermediate results
+        print(f"Round: {t+1}, Selected Arm: {arm}, Reward ({metric_type}): {reward}, Best Possible Reward: {best_possible_reward}, Regret: {regret}, Total Regret: {total_regret_eg}")
+
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), eg_regret_history, label=f'Epsilon-Greedy Regret ({metric_type})')
+    plt.xlabel('Rounds')
+    plt.ylabel('Cumulative Regret')
+    plt.title(f'Cumulative Regret over Time for Epsilon-Greedy Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    print(f"Total regret (Epsilon-Greedy, {metric_type}):", total_regret_eg)
+
+    results_df = pd.DataFrame({
+        'Round': range(n_rounds),
+        'Selected_Arm': eg_selected_arms,
+        'Cumulative_Regret': eg_regret_history,
+        'Cumulative_Reward': cumulative_rewards,
+        'Mean_Reward': mean_rewards
+    })
+
+    return results_df
+
+# Example usage:
+# results_df = run_epsilon_greedy(real_features, gen_features_list, "density", n_rounds=1000, epsilon=0.1)
+results_df = run_epsilon_greedy(real_features, gen_features_list,"precision", n_rounds=1000, epsilon=0.1)
+results_df.to_csv(save_dir+"test.csv", index=False)
+
+def naive_ucb_policy(df, arms, counts, t):
+    if 0 in counts:
+        return np.where(counts == 0)[0][0]  # Select the arm that has never been selected
+    else:
+        total_counts = np.sum(counts)
+        avg_rewards = df.groupby('Selected_Arm')['Reward'].mean()
+        ucb_values = avg_rewards + np.sqrt((2 * np.log(t)) / counts)
+        return ucb_values.idxmax()
+
+def run_naive_ucb(real_features, gen_features_list, metric_type, n_rounds=10000):
+    n_arms = len(gen_features_list)
+    
+    counts = np.zeros(n_arms)  # Track the number of times each arm is selected
+    total_rewards = np.zeros(n_arms)
+    total_regret_ucb = 0
+    ucb_regret_history = []
+    ucb_selected_arms = []
+    cumulative_rewards = []
+    mean_rewards = []
+
+    best_possible_reward = 1.0  # Assumed best possible reward for normalized metrics
+
+    history = pd.DataFrame(columns=['Round', 'Selected_Arm', 'Reward'])
+
+    for t in range(1, n_rounds + 1):
+        arm = naive_ucb_policy(history[history['Round'] <= t], np.arange(n_arms), counts, t)
+        
+        # Select a random subset of 20 images from the pre-extracted features
+        gen_features = gen_features_list[arm]
+        if len(gen_features) > 20:
+            subset_indices = np.random.choice(len(gen_features), 20, replace=False)
+            gen_features_subset = gen_features[subset_indices]
+        else:
+            gen_features_subset = gen_features
+        
+        metrics = compute_prdc(real_features=real_features, fake_features=gen_features_subset, nearest_k=5)
+        reward = metrics[metric_type]
+        
+        # Update the best possible reward dynamically
+        if reward > best_possible_reward:
+            best_possible_reward = reward
+        
+        history = pd.concat([history, pd.DataFrame({'Round': [t], 'Selected_Arm': [arm], 'Reward': [reward]})], ignore_index=True)
+        
+        counts[arm] += 1
+        total_rewards[arm] += reward
+
+        regret = best_possible_reward - reward
+        total_regret_ucb += regret
+        ucb_regret_history.append(total_regret_ucb)
+        ucb_selected_arms.append(arm)
+        
+        cumulative_reward = np.sum(total_rewards)
+        mean_reward = cumulative_reward / t
+        cumulative_rewards.append(cumulative_reward)
+        mean_rewards.append(mean_reward)
+
+        # Debugging: Print intermediate results
+        print(f"Round: {t}, Selected Arm: {arm}, Reward ({metric_type}): {reward}, Best Possible Reward: {best_possible_reward}, Regret: {regret}, Total Regret: {total_regret_ucb}")
+
+    # Plot the results
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), ucb_regret_history, label=f'Naive UCB Regret ({metric_type})')
+    plt.xlabel('Rounds')
+    plt.ylabel('Cumulative Regret')
+    plt.title(f'Cumulative Regret over Time for Naive UCB Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    print(f"Total regret (Naive UCB, {metric_type}):", total_regret_ucb)
+
+    # Store the results in a DataFrame for later analysis
+    results_df = pd.DataFrame({
+        'Round': range(n_rounds),
+        'Selected_Arm': ucb_selected_arms,
+        'Cumulative_Regret': ucb_regret_history,
+        'Cumulative_Reward': cumulative_rewards,
+        'Mean_Reward': mean_rewards
+    })
+    return results_df
+#calculate ground truth for ground truth comparison to get regrets and rewards
+# Compute ground truth precision for each generated dataset
+from prdc import compute_prdc
+
+def calculate_ground_truth():
+    ground_truth = {"precision": [], "density": []}
+    for gen_features in gen_features_list:
+        metrics = compute_prdc(real_features=real_features, fake_features=gen_features, nearest_k=5)
+        ground_truth["precision"].append(metrics["precision"])
+        ground_truth["density"].append(metrics["density"])
+
+    print("Ground Truth precision: " + str(ground_truth["precision"]))
+    print("Ground Truth density: " + str(ground_truth["density"]))
+    return ground_truth
+ground_truth=calculate_ground_truth()
+
+# skeleton code based on https://jamesrledoux.com/algorithms/bandit-algorithms-epsilon-ucb-exp-python/
+# adapted with Hoeffdings inequality, bounded by 0 and 1 (a=0 and b=1)
+
+from prdc import compute_prdc
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import math
+import cv2
+
+#we want to get the blurred percentage of the 20 images
+def is_blurred_image(image_tensor):
+    image_tensor = image_tensor.unsqueeze(0)
+    image_np = image_tensor.squeeze().permute(1, 2, 0).numpy()  # Convert to numpy array
+    image_np = cv2.convertScaleAbs(image_np, alpha=(255.0 / image_np.max()))  # Convert to uint8
+    image_gray = cv2.cvtColor(image_np, cv2.COLOR_RGB2GRAY)
+    variance_of_laplacian = cv2.Laplacian(image_gray, cv2.CV_64F).var()
+    # which is around 51 
+    threshold = max_unblurred_row['Variance of Laplacian'].values[0] - 2
+    return variance_of_laplacian < threshold
+
+def check_blurring_percentage(image_tensors, subset_indices):
+    blurred_count = 0
+
+    for img in image_tensors:
+        if is_blurred_image(img):
+            blurred_count += 1
+    
+    blurred_percentage = (blurred_count / len(subset_indices)) * 100
+    return blurred_percentage
+
+def ucb_select_arm(df, n_arms, total_rounds, delta=0.05):
+    ucb_values = []
+    for arm in range(n_arms):
+        if arm in df['Selected_Arm'].values:
+            arm_rewards = df[df['Selected_Arm'] == arm]['Reward']
+            average_reward = arm_rewards.mean()
+            times_selected = len(arm_rewards)
+            confidence =  math.sqrt((math.log(total_rounds / delta)) / (2 * times_selected))
+            ucb_value = average_reward + confidence
+            ucb_values.append(ucb_value)
+        else:
+            # Assign a high UCB value to encourage exploration of untried arms
+            ucb_values.append(float('inf'))
+    return np.argmax(ucb_values)
+
+# Define a function to calculate moving average
+def moving_average(data, window_size):
+    return pd.Series(data).rolling(window=window_size).mean().tolist()
+
+# Can pick between precision and density
+def run_ucb(real_features, gen_features_list, gen_images_list, metric_type, n_rounds=1000, delta=0.05):
+    n_arms = len(gen_features_list)
+    
+    counts = np.zeros(n_arms)
+    total_rewards = np.zeros(n_arms)
+    total_regret_ucb = 0
+    ucb_regret_history = []
+    ucb_selected_arms = []
+    cumulative_rewards = []
+    mean_rewards = []
+    instantaneous_regrets = []
+    metric_differences = []
+    
+    # Initialize cumulative metrics for each arm
+    cumulative_metrics = np.zeros(n_arms)
+
+    # Initialize DataFrame to store blurred percentages
+    blurred_percentages_df = pd.DataFrame(columns=['Round', 'Selected_Arm', 'Blurred_Percentage'])
+
+    history = pd.DataFrame(columns=['Round', 'Selected_Arm', 'Reward'])
+
+    for t in range(n_rounds):
+        arm = ucb_select_arm(history, n_arms, t + 1, delta)
+        
+        # Select a random subset of 20 images from the architectures
+        gen_features = gen_features_list[arm]
+        gen_images = gen_images_list[arm]
+        if len(gen_features) > 20:
+            subset_indices = np.random.choice(len(gen_features), 20, replace=False)
+            gen_features_subset = gen_features[subset_indices]
+            gen_images_subset = gen_images[subset_indices]
+        else:
+            gen_features_subset = gen_features
+            gen_images_subset = gen_images
+        
+        # Check the blurring percentage using the actual images
+        blurred_percentage = check_blurring_percentage(gen_images_subset, range(len(gen_images_subset)))
+        
+        # Append blurred percentage to the DataFrame using pd.concat
+        new_row = pd.DataFrame({'Round': [t + 1], 'Selected_Arm': [arm], 'Blurred_Percentage': [blurred_percentage]})
+        blurred_percentages_df = pd.concat([blurred_percentages_df, new_row], ignore_index=True)
+        
+        # Compute the metrics using the subset of features
+        metrics = compute_prdc(real_features=real_features, fake_features=gen_features_subset, nearest_k=5)
+        reward = metrics[metric_type]
+        
+        if not history.empty:
+            history = pd.concat([history, pd.DataFrame({'Round': [t], 'Selected_Arm': [arm], 'Reward': [reward]})], ignore_index=True)
+        else:
+            history = pd.DataFrame({'Round': [t], 'Selected_Arm': [arm], 'Reward': [reward]})
+        
+        counts[arm] += 1
+        total_rewards[arm] += reward
+
+        ground_truth_value = ground_truth[metric_type][arm]
+
+        # Calculate cumulative metrics and reward
+        cumulative_metrics[arm] = ((counts[arm] - 1) * cumulative_metrics[arm] + reward) / counts[arm]
+        cumulative_reward = cumulative_metrics[arm]
+
+        # Calculate regret based on ground truth
+        regret = ground_truth_value - cumulative_reward
+        total_regret_ucb += regret
+        ucb_regret_history.append(total_regret_ucb)
+        ucb_selected_arms.append(arm)
+        
+        mean_reward = np.sum(total_rewards) / (t + 1)
+        cumulative_rewards.append(cumulative_reward)
+        mean_rewards.append(mean_reward)
+
+        instantaneous_regrets.append(regret)
+        
+        # Calculate and store the difference from ground truth
+        metric_difference = abs(ground_truth_value - cumulative_reward)
+        metric_differences.append(metric_difference)
+
+        # Debugging: Print intermediate results
+        print(f"Round: {t+1}, Selected Arm: {arm}, Reward ({metric_type}): {reward}, Ground Truth: {ground_truth_value}, Difference: {metric_difference}, Regret: {regret}, Total Regret: {total_regret_ucb}, Blurred Percentage: {blurred_percentage:.2f}%")
+
+    # Apply moving average to instantaneous regrets
+    window_size = 50
+    smoothed_inst_regrets = moving_average(instantaneous_regrets, window_size)
+
+    # Plot the cumulative regret
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), ucb_regret_history, label=f'UCB Regret ({metric_type})')
+    plt.xlabel('Rounds')
+    plt.ylabel('Cumulative Regret')
+    plt.title(f'Cumulative Regret over Time for UCB Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    # Plot the instantaneous regret
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), instantaneous_regrets, label=f'UCB Instantaneous Regret ({metric_type})')
+    plt.plot(range(n_rounds), smoothed_inst_regrets, label=f'Smoothed UCB Instantaneous Regret ({metric_type})', color='orange')
+    plt.xlabel('Rounds')
+    plt.ylabel('Instantaneous Regret')
+    plt.title(f'Instantaneous Regret over Time for UCB Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    # Plot the metric differences
+    plt.figure(figsize=(12, 6))
+    plt.plot(range(n_rounds), metric_differences, label=f'{metric_type.capitalize()} Difference')
+    plt.xlabel('Rounds')
+    plt.ylabel(f'{metric_type.capitalize()} Difference')
+    plt.title(f'{metric_type.capitalize()} Difference over Time for UCB Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+    
+    # Plot the blurred percentages for each arm over time
+    plt.figure(figsize=(12, 6))
+    for arm in range(n_arms):
+        arm_blurred_percentages = blurred_percentages_df[blurred_percentages_df['Selected_Arm'] == arm]['Blurred_Percentage']
+        plt.plot(blurred_percentages_df[blurred_percentages_df['Selected_Arm'] == arm]['Round'], arm_blurred_percentages, label=f'Arm {arm}')
+    plt.xlabel('Rounds')
+    plt.ylabel('Blurred Percentage')
+    plt.title(f'Blurred Percentage over Time for UCB Policy ({metric_type})')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+    print(f"Total regret (UCB, {metric_type}):", total_regret_ucb)
+
+    results_df = pd.DataFrame({
+        'Round': range(n_rounds),
+        'Selected_Arm': ucb_selected_arms,
+        'Cumulative_Regret': ucb_regret_history,
+        'Cumulative_Reward': cumulative_rewards,
+        'Mean_Reward': mean_rewards,
+        'Metric_Difference': metric_differences
+    })
+
+    return results_df, blurred_percentages_df
+
+results_df_precision_0001, blurred_percentages_df_precision_0001 = run_ucb(real_features, gen_features_list, gen_images_list, "precision", n_rounds=500, delta=0.001)
+n_rounds=50
+optimal_arm=0
+#analyze_optimal_arm_selection(results_df_precision_0001, optimal_arm, n_rounds,n_arms=6)
