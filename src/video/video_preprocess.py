@@ -10,14 +10,13 @@ from PIL import Image
 from torch.utils.data import Dataset
 import torchvision.transforms as transforms
 
-gen_save_dir_prefix = ["/fastdata/vimb11/videodata/numpy_files/20_classes"]
+#gen_save_dir_prefix = ["/fastdata/vimb11/videodata/numpy_files/20_classes"]
 
 # Paths to directories for real and generated videos
 generated_video_dirs = [
-    '/fastdata/vimb11/videodata/videos/ucf101/20classes_gen_video',
+    '/research/d2/rshr/plappert/generated-videos/generated/videos/ucf101/topp0.92_topk2048_run0',
 ]
-# Path to the log file
-log_file_path = "/visinf/home/vimb11/masterthesis/Masterthesis/output_log.txt"
+import random
 
 class VideoFolderWithoutClass(Dataset):
     def __init__(self, roots, transform=None, sample_size=None, max_frames=None):
@@ -56,8 +55,35 @@ class VideoFolderWithoutClass(Dataset):
     def __len__(self):
         return len(self.videos)
 
-    # Ensure that the frame transformations are being applied correctly
     def __getitem__(self, idx):
+        """
+        video_path = self.videos[idx]
+        frames = self._load_video(video_path)
+
+        # Ensure the video has enough frames
+        if len(frames) < self.max_frames:
+            print(f"Skipping video {video_path}: insufficient frames ({len(frames)} frames).")
+            return None, idx
+
+        # Apply transformations
+        if self.transform:
+            frames = [self.transform(Image.fromarray(frame.numpy().astype('uint8').transpose(1, 2, 0))) for frame in frames]
+
+        # Check that frames have 3 channels before stacking
+        for i, frame in enumerate(frames):
+            if frame.shape[0] != 3:
+                print(f"Skipping frame {i} in video {video_path}: unexpected shape {frame.shape}.")
+                return None, idx
+
+        try:
+            frames = torch.stack(frames, dim=0)  # Stack frames along time dimension
+        except RuntimeError as e:
+            print(f"Error stacking frames for video {video_path}: {e}")
+            return None, idx
+
+        return frames, idx
+        """
+        # Ensure that the frame transformations are being applied correctly
         video_path = self.videos[idx]
         frames = self._load_video(video_path)
 
@@ -74,7 +100,7 @@ class VideoFolderWithoutClass(Dataset):
 
         return frames, idx
 
-
+        
 
     def _load_video(self, video_path):
         cap = cv2.VideoCapture(video_path)
@@ -93,20 +119,6 @@ class VideoFolderWithoutClass(Dataset):
 
         cap.release()
         return frames
-
-    # Add visualize_samples method
-    def visualize_samples(self, num_samples=1, num_frames=10):
-        fig, axes = plt.subplots(num_samples, num_frames, figsize=(20, 5 * num_samples))
-
-        for i in range(num_samples):
-            video_idx = np.random.randint(0, len(self.videos))
-            frames = self._load_video(self.videos[video_idx])
-
-            for j in range(min(len(frames), num_frames)):
-                axes[i, j].imshow(frames[j].permute(1, 2, 0).numpy())  # Convert back to HWC for visualization
-                axes[i, j].axis('off')
-
-        plt.show()
 
 # Feature extraction function for I3D
 def extract_video_features_i3d(loader, model, device):
@@ -139,13 +151,13 @@ video_transform = transforms.Compose([
 #real_video_loader = DataLoader(real_video_dataset, batch_size=8, shuffle=False)
 
 # Load generated video datasets, one for each directory in `generated_video_dirs`
-gen_video_datasets = [VideoFolderWithoutClass(roots=[gen_dir], transform=video_transform, sample_size=701, max_frames=50) for gen_dir in generated_video_dirs]
-gen_video_loaders = [DataLoader(gen_dataset, batch_size=8, shuffle=False) for gen_dataset in gen_video_datasets]
+#gen_video_datasets = [VideoFolderWithoutClass(roots=[gen_dir], transform=video_transform, sample_size=100, max_frames=50) for gen_dir in generated_video_dirs]
+#gen_video_loaders = [DataLoader(gen_dataset, batch_size=8, shuffle=False) for gen_dataset in gen_video_datasets]
 
 # Print the number of real and generated videos
 #print(f"Number of real videos: {len(real_video_dataset)}")
-for i, gen_loader in enumerate(gen_video_loaders):
-    print(f"Number of videos in generated dataset {i+1}: {len(gen_video_datasets[i])}")
+#for i, gen_loader in enumerate(gen_video_loaders):
+#    print(f"Number of videos in generated dataset {i+1}: {len(gen_video_datasets[i])}")
 
 def extract_video_features_i3d(loader, model, device, log_file_path):
     features_list = []
@@ -198,7 +210,7 @@ def save_videos_as_npy(dataloader, save_dir, prefix="real", target_frames=16, ta
     for i, (videos, _) in enumerate(dataloader):
         for j, video in enumerate(videos):
             print(f"Original video shape: {video.shape}")  # Debugging line
-
+            print(f"Original path:{save_dir}")
             # Align temporal dimension
             video = align_temporal_dimension(video, target_frames)
             
@@ -213,6 +225,7 @@ def save_videos_as_npy(dataloader, save_dir, prefix="real", target_frames=16, ta
             npy_path = os.path.join(save_dir, f"{prefix}_video_{i * len(videos) + j:05d}.npy")
             np.save(npy_path, video_numpy)
             print(f"Saved {npy_path} with shape {video_numpy.shape}")
+
 
 
 def preprocess_videos(video_dir, corrected_dir):
@@ -249,38 +262,56 @@ def preprocess_videos(video_dir, corrected_dir):
         except Exception as e:
             print(f"Error processing {video_file}: {e}")
             continue
-""""
+
 # Step 4: Define your transformation, dataset, and data loader
 video_transform = transforms.Compose([
     transforms.Resize((299, 299)),
     transforms.ToTensor(),
     transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
 ])
+
+# Utility function to get all subdirectory paths from a main directory
+def get_directory_paths(main_directory):
+    directory_paths = []
+    for root, dirs, files in os.walk(main_directory):
+        for dir_name in dirs:
+            full_path = os.path.join(root, dir_name)
+            directory_paths.append(full_path)
+    return directory_paths
+"""
+# Define the real dataset directory
+imagenet_main_dir = '/research/d2/rshr/plappert/UCF101/UCF-101/'
+real_save_dir = "/research/d2/rshr/plappert/UCF101/numpy"
+all_imagenet_paths = get_directory_paths(imagenet_main_dir)
+real_videos_paths = all_imagenet_paths[2:] 
+
 # Load real video dataset
-#real_video_dataset = VideoFolderWithoutClass(roots=real_videos_paths, transform=video_transform, sample_size=10, max_frames=50)
-#real_video_loader = DataLoader(real_video_dataset, batch_size=8, shuffle=False)
+real_video_dataset = VideoFolderWithoutClass(roots=real_videos_paths, transform=video_transform, sample_size=4000, max_frames=50)
+real_video_loader = DataLoader(real_video_dataset, batch_size=8, shuffle=False)
 
-# Load generated video datasets, one for each directory in `generated_video_dirs`
-gen_video_datasets = [VideoFolderWithoutClass(roots=[gen_dir], transform=video_transform, sample_size=701, max_frames=50) for gen_dir in generated_video_dirs]
-gen_video_loaders = [DataLoader(gen_dataset, batch_size=8, shuffle=False) for gen_dataset in gen_video_datasets]
+# Save processed videos as .npy files
+save_videos_as_npy(real_video_loader, real_save_dir,target_frames=16, target_height=299, target_width=299)
+"""
+# Input and output directories
+video_dir = "/research/d2/rshr/plappert/generated-videos/generated/truncated/trunc_0.7/"
+gen_save_dir = "/research/d2/rshr/plappert/generated-videos/generated/truncated/numpy/trunc_0.7"
 
-# Print the number of real and generated videos
-#print(f"Number of real videos: {len(real_video_dataset)}")
-for i, gen_loader in enumerate(gen_video_loaders):
-    print(f"Number of videos in generated dataset {i+1}: {len(gen_video_datasets[i])}")
+# Load dataset and create a DataLoader
+gen_video_dataset = VideoFolderWithoutClass(roots=video_dir, transform=video_transform, sample_size=2200, max_frames=50)
+gen_video_loader = DataLoader(gen_video_dataset, batch_size=8, shuffle=False)
 
-# Test with reduced data
-#real_video_loader = DataLoader(real_video_dataset, batch_size=1, shuffle=False)
-gen_video_loaders = [DataLoader(gen_dataset, batch_size=1, shuffle=False) for gen_dataset in gen_video_datasets]
-
-# Example: Save generated videos for each class
-for i, loader in enumerate(gen_video_loaders):
-    gen_save_dir = gen_save_dir_prefix[i]
-    save_videos_as_npy(loader, gen_save_dir, prefix=f"gen_{i+1}", target_frames=16, target_height=299, target_width=299)
-
+# Save processed videos as .npy files
+save_videos_as_npy(gen_video_loader, gen_save_dir,  target_frames=16, target_height=299, target_width=299)
 """
 # Example usage
-video_dir = "/fastdata/vimb11/videodata/numpy_files/all_classes"
-corrected_dir = "/fastdata/vimb11/videodata/numpy_files/all_classes"
+video_dir = "/research/d2/rshr/plappert/generated-videos/generated/videos/all_classes"
+corrected_dir = "/research/d2/rshr/plappert/generated-videos/generated/videos/all_classes"
+print("preprocess videos...")
 preprocess_videos(video_dir, corrected_dir)
 
+# Example usage
+video_dir = "/research/d2/rshr/plappert/UCF101/numpy"
+corrected_dir = "/research/d2/rshr/plappert/UCF101/numpy"
+print("preprocess videos...")
+preprocess_videos(video_dir, corrected_dir)
+"""
