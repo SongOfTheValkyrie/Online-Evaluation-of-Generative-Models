@@ -700,6 +700,13 @@ def run_ucb(real_features, gen_features_list, metric_type="stream-F",mab_type="U
 
     npy_files_real = sorted([os.path.join(real_features, f) for f in os.listdir(real_features) if f.endswith('.npy')])
     loaded_real_features = [np.load(npy_file) for npy_file in npy_files_real]
+    num_samples_from_1 = int(0.95 * len(loaded_gen_features[1]))  # 90% from arm 1
+    num_samples_from_4 = int(0.05 * len(loaded_gen_features[4]))  # 10% from arm 4
+    samples_from_1 = loaded_gen_features[0][:num_samples_from_1]
+    samples_from_4 = loaded_gen_features[4][:num_samples_from_4]
+
+    # Combine the samples
+    loaded_gen_features[0]  = samples_from_4 + samples_from_1
     print("number real features ",len(loaded_real_features))
     print("calculating ground truth")
     
@@ -731,7 +738,7 @@ def run_ucb(real_features, gen_features_list, metric_type="stream-F",mab_type="U
     cumulative_gen_features = [[] for _ in range(n_arms)]
     gen_mean_signals=[[] for _ in range(n_arms)]
     images_picked_per_arm = {arm: 0 for arm in range(n_arms)}  # Dictionary to track number of images per arm
-    real_nearest_neighbour_distances = compute_nearest_neighbour_distances(real_mean_signal, nearest_k=2)
+    real_nearest_neighbour_distances = compute_nearest_neighbour_distances(real_mean_signal, nearest_k=4)
     for t in range(n_rounds):
         if mab_type == "UCB":
             arm = ucb_select_arm(counts, total_samples_per_arm, gen_mean_signals, real_mean_signal, real_nearest_neighbour_distances, M=M,C=C, delta=delta)
@@ -758,16 +765,22 @@ def run_ucb(real_features, gen_features_list, metric_type="stream-F",mab_type="U
         total_samples_per_arm[arm] += number_of_samples
         print("total_samples: ", total_samples_per_arm)
         #pdb.set_trace()
-         # Calculate STREAM-F (previously Stream-D) by passing the blur percentage directly to `calculate_skewness_from_array`
-        gen_mean_signal = stream.calculate_skewness_from_array(cumulative_gen_features_array, device='cuda')
-        gen_mean_signals[arm]=gen_mean_signal
-        # Compute STREAM-F (fidelity) and STREAM-D (diversity) between real and fake videos
-        #pdb.set_trace()
-        print("start calculating stream...")
-        stream_S = stream.stream_S(real_mean_signal, gen_mean_signal,nearest_k=5)
+                # Check if the cumulative features have the same size as the arm's loaded features
+        if total_samples_per_arm[arm] >= len(loaded_gen_features[arm]):
+            print(total_samples_per_arm[arm])
+            print(len(loaded_gen_features[arm]))
+            print(f"Using ground truth for arm {arm} as cumulative features match total features.")
+            reward = ground_truth["STREAM-C"][arm]
+        else:
+            # Calculate STREAM-F (previously Stream-D) by passing the blur percentage directly to `calculate_skewness_from_array`
+            gen_mean_signal = stream.calculate_skewness_from_array(cumulative_gen_features_array, device='cuda')
+            gen_mean_signals[arm] = gen_mean_signal
+            # Compute STREAM-F (fidelity) and STREAM-D (diversity) between real and fake videos
+            print("Start calculating stream...")
+            stream_S = stream.stream_S(real_mean_signal, gen_mean_signal)
+            print("stream_C", stream_S)
+            reward = float(stream_S['stream_C'])
 
-        print("stream_C",stream_S)
-        reward = float(stream_S['stream_C'])
         # Update history with the selected arm and reward
         new_row = pd.DataFrame({'Round': [t + 1], 'Selected_Arm': [arm], 'Reward': [reward]})
         history = pd.concat([history, new_row], ignore_index=True)
@@ -870,10 +883,22 @@ gen_features_list=[
                       "/research/d2/rshr/plappert/generated-videos/generated/truncated/numpy/trunc_0",
                       ]
 
-i=1
+
+
 metric_type="stream_C"
+
+mab_type="UCB"
+for i in range(1,6):
+    results=run_ucb(real_features, gen_features_list, metric_type=metric_type,mab_type=mab_type, n_rounds=1500, M=600, number_of_samples=20,C=0.01, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/video_output/results_{metric_type}_UCF101_run_{i}_{mab_type}.csv'
+    results.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")
+"""
 mab_type="greedy"
-results=run_ucb(real_features, gen_features_list, metric_type=metric_type,mab_type="greedy", n_rounds=500, M=600, number_of_samples=20,C=0.01, delta=0.01,seed=i)
-results_filename = f'/research/d2/rshr/plappert/Masterthesis/video_output/results_{metric_type}_UCF101_run_{i}_{mab_type}_delta0_001_500rounds.csv'
-results.to_csv(results_filename, index=False)
-print(f"Results saved for iteration {i} to {results_filename}")
+for i in range(1,11):
+    results=run_ucb(real_features, gen_features_list, metric_type=metric_type,mab_type=mab_type, n_rounds=400, M=600, number_of_samples=20,C=0.01, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/video_output/results_{metric_type}_UCF101_run_{i}_{mab_type}.csv'
+    results.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")
+
+"""

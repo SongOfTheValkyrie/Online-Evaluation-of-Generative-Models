@@ -31,6 +31,7 @@ print(device)
     
 # Load the saved feature files
 real_features = torch.load('/research/d2/rshr/plappert/features/ffhq/real_features_ffhq.pt')
+"""
 gen_features_list = [
     torch.load('/research/d2/rshr/plappert/features/ffhq/truncated/gen_features_ffhq_blurred0.pt'),
     torch.load('/research/d2/rshr/plappert/features/ffhq/truncated/gen_features_ffhq_blurred1.pt'),
@@ -38,6 +39,14 @@ gen_features_list = [
     torch.load('/research/d2/rshr/plappert/features/ffhq/truncated/gen_features_ffhq_blurred3.pt'),
     torch.load('/research/d2/rshr/plappert/features/ffhq/truncated/gen_features_ffhq_blurred4.pt'),
     torch.load('/research/d2/rshr/plappert/features/ffhq/truncated/gen_features_ffhq_blurred5.pt')
+]"""
+gen_features_list = [
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_0.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_1.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_2.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_3.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_4.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/ffhq/gen_features_ffhq_real_generated_5.pt')
 ]
 
 
@@ -400,12 +409,17 @@ def run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_t
     })
 
     return results_df
+"""
 
-
-for i in range(1,11):
+for i in range(7,10):
     results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="UCB", n_rounds=2000, M=500, number_of_samples=20,C=0.01, delta=0.01,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/coverage_ffhq_2000rounds_{i}.csv'
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/2_real_ucb_coverage_ffhq_2000rounds_{i}.csv'
     results_df.to_csv(results_filename, index=False)
     print(f"Results saved for iteration {i} to {results_filename}")
 
-    
+"""    
+for i in range(9,11):
+    results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="greedy", n_rounds=500, M=500, number_of_samples=20,C=0.01, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/2_real_greedy_coverage_ffhq_500rounds_{i}.csv'
+    results_df.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")

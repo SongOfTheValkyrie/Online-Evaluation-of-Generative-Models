@@ -8,7 +8,7 @@ os.environ['MPLCONFIGDIR'] = '/tmp/.matplotlib'
 # Parameters
 n_rounds = 100
 correct_arm = 5  # The correct arm for calculating the optimal arm ratio
-metric_type = 'Precision'
+metric_type = 'Density'
 dataset_1 = 'ffhq'
 savefig = f'/research/d2/rshr/plappert/Masterthesis/test/ucb_comparison_{metric_type}_{dataset_1}.pdf'
 

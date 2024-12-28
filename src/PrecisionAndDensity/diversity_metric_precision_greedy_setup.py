@@ -352,21 +352,21 @@ for i in range(3,5):
 
 """
 
-for i in range(6, 11):  # Run the loop 20 times, numbered from 1 to 20
+for i in range(1,3):  # Run the loop 20 times, numbered from 1 to 20
 
-    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="density", mab_type="greedy", n_rounds=200, delta=0.01,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/1_results_greedy_density_afhq_run_{i}_testsetting.csv'
-    results_epsilon_greedy.to_csv(results_filename, index=False)
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="density", mab_type="greedy", n_rounds=1, delta=0.01,seed=i)
+    #results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/1_results_greedy_density_afhq_run_{i}_testsetting.csv'
+    #results_epsilon_greedy.to_csv(results_filename, index=False)
     
-    print(f"Results saved for iteration {i} to {results_filename}")
+    #print(f"Results saved for iteration {i} to {results_filename}")
 
-for i in range(1, 6):  # Run the loop 20 times, numbered from 1 to 20
+for i in range(1, 2):  # Run the loop 20 times, numbered from 1 to 20
 
-    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="density", mab_type="UCB", n_rounds=1500, delta=0.01,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/1_results_UCB_density_afhq_run_{i}_testsetting.csv'
-    results_epsilon_greedy.to_csv(results_filename, index=False)
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="precision", mab_type="UCB", n_rounds=11, delta=0.01,seed=i)
+    #results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/1_results_UCB_density_afhq_run_{i}_testsetting.csv'
+    #results_epsilon_greedy.to_csv(results_filename, index=False)
     
-    print(f"Results saved for iteration {i} to {results_filename}")
+    #print(f"Results saved for iteration {i} to {results_filename}")
 
 
 

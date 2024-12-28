@@ -53,9 +53,9 @@ def blur_percentage_of_videos(input_dir, output_dir, percentage, kernel_size=(5,
     print(f"Blurred {num_to_blur} out of {len(video_files)} videos.")
 
 # Example usage
-input_dir = '/research/d2/rshr/plappert/generated-videos/generated/videos/all_classes'
-output_dir = '/research/d2/rshr/plappert/generated-videos/generated/videos/blurred_0_7'
-percentage = 70  # Blur 20% of videos
+input_dir = '/research/d2/rshr/plappert/Taichi/generated/numpy'
+output_dir = '/research/d2/rshr/plappert/Taichi/generated/blur_0.85'
+percentage = 85  # Blur 20% of videos
 kernel_size = (25, 25)  # Gaussian blur kernel size
 
 blur_percentage_of_videos(input_dir, output_dir, percentage, kernel_size)

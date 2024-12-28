@@ -4,12 +4,17 @@ import pandas as pd
 import numpy as np
 
 # Parameters
-n_runs = 10  # Adjust if more runs are available
-n_rounds = 2000
+n_runs = 4  # Adjust if more runs are available
+n_rounds = 1500
 optimal_arm = 0
-folder_path = '/research/d2/rshr/plappert/Masterthesis/calculated_greedy/coverage_greedy_imagenet'
-corrected_csv_filename = '/research/d2/rshr/plappert/Masterthesis/test/greedy_averaged_coverage_imagenet_1211.csv'
-
+metric_type="stream_F"
+algo_type="UCB"
+dataset="sky"
+#folder_path=f'/research/d2/rshr/plappert/Masterthesis/precision_output/2_results_real_UCB_precision_ffhq_run_1_realsetting.csv'
+#folder_path = '/research/d2/rshr/plappert/Masterthesis/video_output/results_stream_C_UCF101_run_1_UCB.csv'
+folder_path = f'/research/d2/rshr/plappert/Masterthesis/video_output/results_UCB_{metric_type}_{algo_type}_{dataset}'
+corrected_csv_filename = f'/research/d2/rshr/plappert/Masterthesis/test/{algo_type}_averaged_{dataset}_{metric_type}_testsetting_1.csv'
+#corrected_csv_filename=f'/research/d2/rshr/plappert/Masterthesis/test/0_precision_real_ffhq.csv'
 # Initialize list to store data
 all_results = []
 all_optimal_pick_ratios_ucb = []  # Store optimal pick ratios for each run
@@ -23,7 +28,7 @@ def calculate_optimal_pick_ratio(selected_arms, optimal_arm, n_rounds):
 
 # Load data from each run
 for i in range(1, n_runs + 1):
-    results_filename = os.path.join(f'{folder_path}{i}.csv')
+    results_filename = os.path.join(f'{folder_path}_run_{i}.csv')#
     if os.path.exists(results_filename):
         df = pd.read_csv(results_filename)
         

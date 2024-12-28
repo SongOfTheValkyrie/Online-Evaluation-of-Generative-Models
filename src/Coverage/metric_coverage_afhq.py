@@ -393,10 +393,10 @@ def run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_t
 
 
 
-for i in range(1,11):
-    results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="UCB", n_rounds=2000, M=600, number_of_samples=20,C=0.01, delta=0.01,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/coverage_afhq_2000rounds_{i}.csv'
-    results_df.to_csv(results_filename, index=False)
-    print(f"Results saved for iteration {i} to {results_filename}")
+for i in range(1,3):
+    results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="UCB", n_rounds=1, M=600, number_of_samples=20,C=0.01, delta=0.01,seed=i)
+    #results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/coverage_afhq_2000rounds_{i}.csv'
+    #results_df.to_csv(results_filename, index=False)
+    #print(f"Results saved for iteration {i} to {results_filename}")
 
     

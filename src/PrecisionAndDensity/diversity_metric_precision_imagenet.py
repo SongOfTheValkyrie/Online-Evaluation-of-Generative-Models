@@ -23,14 +23,13 @@ blur_percentages = [0.85,0.7,0.55,0.4,0.25,0.1,]  # 10% for the first architectu
 # Load saved feature files
 real_features = torch.load('/research/d2/rshr/plappert/features/imagenet/real_features_imagenet.pt')
 gen_features_list = [
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred5.pt'),
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred4.pt'),
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred3.pt'),
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred2.pt'),
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred1.pt'),
-    torch.load('/research/d2/rshr/plappert/features/imagenet/blurred/gen_features_imagenet_blurred0.pt')
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_0.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_1.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_2.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_3.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_4.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_ffhq_real_generated_5.pt')
 ]
-
 def compute_pairwise_distance(data_x, data_y=None):
     """
     Parameters
@@ -175,6 +174,21 @@ def run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=
             gen_features_list[arm] = torch.tensor(gen_features_list[arm])
         gen_features_list[arm] = torch.tensor(np.random.permutation(gen_features_list[arm].numpy()))
 
+    num_samples_fully = gen_features_list[1].size(0)
+    num_samples_gen_5 = gen_features_list[5].size(0)
+    num_samples_gen_4 = gen_features_list[4].size(0)
+    # Calculate 30% and 70% portions
+    num_fully_30 = int(0.015 * num_samples_fully)
+    num_gen_5_70 = int(0.985 * num_samples_gen_5)
+    num_fully_40 = int(0.1 * num_samples_fully)
+    num_gen_4_70 = int(0.9 * num_samples_gen_4)
+
+    # Take 30% of `fully` and 70% of `gen_features_list[5]` for gen_features_list[5]
+    gen_features_list[5] = torch.cat((gen_features_list[1][:num_fully_30], gen_features_list[5][:num_gen_5_70]), dim=0)
+
+    # Take 70% of `gen_features_list[4]` and 30% of `fully` for gen_features_list[4]
+    gen_features_list[4] = torch.cat((gen_features_list[4][:num_gen_4_70], gen_features_list[1][:num_fully_40]), dim=0)
+    #density
     ground_truth=calculate_ground_truth(gen_features_list,metric_type)
     counts = np.zeros(n_arms)
     total_rewards = np.zeros(n_arms)
@@ -309,41 +323,37 @@ def run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=
 
     return results_df
 
+mab_type="UCB"
+metric_type="precision"
+for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
+
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=metric_type, mab_type=mab_type, n_rounds=1500, delta=0.1,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/2_results_UCB_{metric_type}_{mab_type}_imagenet_run_{i}_realsetting.csv'
+    results_epsilon_greedy.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")
 """
+metric_type="density"
 for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
 
-    results_epsilon_greedy,_ = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="density", mab_type="greedy", n_rounds=30, delta=0.05,seed=i)
-
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/test/{i}.csv'
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=metric_type, mab_type=mab_type, n_rounds=1500, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/2_results_UCB_{metric_type}_{mab_type}_imagenet_run_{i}_testsetting.csv'
     results_epsilon_greedy.to_csv(results_filename, index=False)
-    
     print(f"Results saved for iteration {i} to {results_filename}")
 
-for i in range(3,5):
-        
-    results_epsilon_greedy,rewards = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="precision", mab_type="UCB", n_rounds=1500, delta=0.05,seed=i)
-    
-    # Save Epsilon-Greedy results to a uniquely numbered CSV file
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/test/results_precision_afhq_run_{i}.csv'
-    #rewards_filename=f'/research/d2/rshr/plappert/Masterthesis/test/reward_afhq_run.csv'
+mab_type="greedy"
+metric_type="precision"
+for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
+
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=metric_type, mab_type=mab_type, n_rounds=1500, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/2_results_UCB_{metric_type}_{mab_type}_imagenet_run_{i}_realsetting.csv'
     results_epsilon_greedy.to_csv(results_filename, index=False)
-    #rewards.to_csv(rewards_filename, index=False)
     print(f"Results saved for iteration {i} to {results_filename}")
 
+metric_type="density"
+for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
+
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type=metric_type, mab_type=mab_type, n_rounds=1500, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/2_results_UCB_{metric_type}_{mab_type}_imagenet_run_{i}_testsetting.csv'
+    results_epsilon_greedy.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")
 """
-
-for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
-
-    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="precision", mab_type="greedy", n_rounds=200, delta=0.05,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/results_greedy_precision_imagenet_run_{i}.csv'
-    results_epsilon_greedy.to_csv(results_filename, index=False)
-    
-    print(f"Results saved for iteration {i} to {results_filename}")
-
-for i in range(1, 11):  # Run the loop 20 times, numbered from 1 to 20
-
-    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="precision", mab_type="UCB", n_rounds=2000, delta=0.05,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/results_UCB_precision_imagenet_run_{i}.csv'
-    results_epsilon_greedy.to_csv(results_filename, index=False)
-    
-    print(f"Results saved for iteration {i} to {results_filename}")

@@ -332,12 +332,12 @@ for i in range(3,5):
 
 """
 
-for i in range(1, 30):  # Run the loop 20 times, numbered from 1 to 20
+for i in range(1, 10):  # Run the loop 20 times, numbered from 1 to 20
 
-    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="density", mab_type="greedy", n_rounds=200, delta=0.05,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/results_greedy_density_afhq_run_{i}.csv'
-    results_epsilon_greedy.to_csv(results_filename, index=False)
+    results_epsilon_greedy = run_ucb(real_features, gen_features_list, number_of_samples=20, metric_type="precision", mab_type="UCB", n_rounds=1, delta=0.05,seed=i)
+    #results_filename = f'/research/d2/rshr/plappert/Masterthesis/precision_output/results_greedy_density_afhq_run_{i}.csv'
+    #results_epsilon_greedy.to_csv(results_filename, index=False)
     
-    print(f"Results saved for iteration {i} to {results_filename}")
+    #print(f"Results saved for iteration {i} to {results_filename}")
 
 

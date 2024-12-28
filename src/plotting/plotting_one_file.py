@@ -9,14 +9,14 @@ os.environ['MPLCONFIGDIR'] = '/tmp/.matplotlib'
 
 # Parameters
 optimal_arm = 0
-n_rounds = 1000
-metric_type = 'Precision'
-eval_type_data = 'ffhq'
-eval_type = 'precision'
-savefig = f'/research/d2/rshr/plappert/Masterthesis/plots/ucb_real_average_{eval_type}_{eval_type_data}.pdf'
+n_rounds = 1500
+metric_type = 'STREAM-C'
+eval_type_data = 'ucf101'
+eval_type = 'stream-C'
+savefig = f'/research/d2/rshr/plappert/Masterthesis/test/500_ucb_real_average_{eval_type}_{eval_type_data}.pdf'
 
 # Load aggregated UCB results
-results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/averaged/averaged_real_results_{eval_type}_{eval_type_data}.csv')
+results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/UCB_averaged_UCF101_stream_C_testsetting_1.csv')
 
 # Extract cumulative regret, mean rewards, and optimal pick ratios
 ucb_regret = results_ucb['Avg_Cumulative_Regret_UCB']

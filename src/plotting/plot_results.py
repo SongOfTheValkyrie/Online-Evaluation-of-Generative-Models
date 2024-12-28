@@ -9,15 +9,16 @@ os.environ['MPLCONFIGDIR'] = '/tmp/.matplotlib'
 
 # Parameters
 optimal_arm = 0
-n_rounds = 2000
-metric_type = 'Coverage'
-eval_type_data = 'imagenet'
-eval_type = 'coverage'
-savefig = f'/research/d2/rshr/plappert/Masterthesis/test/ucb_average_{eval_type}_{eval_type_data}.pdf'
+n_rounds = 1500
+metric_type = 'STREAM-F'
+eval_type_data = 'sky'
+eval_type = 'stream_F'
+savefig = f'/research/d2/rshr/plappert/Masterthesis/test/ucb_average_{eval_type}_{eval_type_data}_testsetting.pdf'
 
 # Load aggregated UCB and Greedy results
-results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/averaged/UCB_averaged_{eval_type}_{eval_type_data}_1211.csv')
-results_greedy = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/greedy_averaged_{eval_type}_{eval_type_data}_1211.csv')
+#results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/0_precision_real_ffhq.csv')
+results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/UCB_averaged_{eval_type_data}_{eval_type}_testsetting_1.csv')
+results_greedy = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/greedy_averaged_{eval_type_data}_{eval_type}_testsetting_1.csv')
 
 # Extract cumulative regret, selected arms, and mean rewards
 ucb_regret = results_ucb['Avg_Cumulative_Regret_UCB']

@@ -28,7 +28,8 @@ for i in range(num_devices):
 # Use the first available GPU
 device = torch.device("cuda")  # This will select cuda:0 by default if multiple GPUs are available
 print(device)
-    
+real_features = torch.load('/research/d2/rshr/plappert/features/imagenet/real_features_imagenet.pt')
+"""    
 generated_image_dirs = [
     '/research/d2/rshr/plappert/truncated_data/imagenet/trunc_1',
     '/research/d2/rshr/plappert/truncated_data/imagenet/trunc_0.4',
@@ -39,7 +40,8 @@ generated_image_dirs = [
 ]
 
 # Load the saved feature files
-real_features = torch.load('/research/d2/rshr/plappert/features/imagenet/real_features_imagenet.pt')
+
+
 gen_features_list = [
     torch.load('/research/d2/rshr/plappert/features/imagenet/truncated/gen_features_imagenet0.pt'),
     torch.load('/research/d2/rshr/plappert/features/imagenet/truncated/gen_features_imagenet1.pt'),
@@ -48,8 +50,15 @@ gen_features_list = [
     torch.load('/research/d2/rshr/plappert/features/imagenet/truncated/gen_features_imagenet4.pt'),
     torch.load('/research/d2/rshr/plappert/features/imagenet/truncated/gen_features_imagenet5.pt')
 ]
-
-
+"""
+gen_features_list = [
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_0.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_1.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_2.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_3.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_4.pt'),
+    torch.load('/research/d2/rshr/plappert/generated_images/features/imagenet/gen_features_imagenet_real_generated_5.pt')
+]
 #using https://github.com/clovaai/generative-evaluation-prdc/blob/master/prdc/prdc.py
 
 def compute_pairwise_distance(data_x, data_y=None):
@@ -259,7 +268,7 @@ def run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_t
     plt.show()
 
     total_samples_per_arm = np.zeros(n_arms)
-    real_nearest_neighbour_distances = compute_nearest_neighbour_distances(real_features, nearest_k=7)
+    real_nearest_neighbour_distances = compute_nearest_neighbour_distances(real_features, nearest_k=5)
     ground_truth_value = max(ground_truth[metric_type])
     for t in range(n_rounds):
         if algorithm_type=="UCB":
@@ -400,8 +409,14 @@ def run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_t
 
 
 
-for i in range(1,10):
+for i in range(4,6):
     results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="UCB", n_rounds=2000, M=500, number_of_samples=20,C=0.01, delta=0.001,seed=i)
-    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/coverage_ucb_imagenet{i}.csv'
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/2_real_coverage_ucb_imagenet_{i}.csv'
+    results_df.to_csv(results_filename, index=False)
+    print(f"Results saved for iteration {i} to {results_filename}")
+
+for i in range(1,11):
+    results_df = run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_type="greedy", n_rounds=500, M=500, number_of_samples=20,C=0.01, delta=0.01,seed=i)
+    results_filename = f'/research/d2/rshr/plappert/Masterthesis/coverage_output/2_real_greedy_coverage_imagenet_{i}.csv'
     results_df.to_csv(results_filename, index=False)
     print(f"Results saved for iteration {i} to {results_filename}")
