@@ -1,4 +1,3 @@
-# plot_results.py
 import os
 import pandas as pd
 import numpy as np
@@ -20,7 +19,7 @@ savefig = f'/research/d2/rshr/plappert/Masterthesis/test/ucb_average_{eval_type}
 results_ucb = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/UCB_averaged_{eval_type_data}_{eval_type}_testsetting_1.csv')
 results_greedy = pd.read_csv(f'/research/d2/rshr/plappert/Masterthesis/test/greedy_averaged_{eval_type_data}_{eval_type}_testsetting_1.csv')
 
-# Extract cumulative regret, selected arms, and mean rewards
+# Extract avg cumulative regret, avg selected arms, and avg mean rewards
 ucb_regret = results_ucb['Avg_Cumulative_Regret_UCB']
 greedy_regret = results_greedy['Avg_Cumulative_Regret_UCB']
 ucb_mean_reward = results_ucb['Avg_Mean_Reward_UCB']
