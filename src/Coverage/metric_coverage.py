@@ -26,7 +26,7 @@ print(f"Number of available CUDA devices: {num_devices}")
 for i in range(num_devices):
     print(f"Device {i}: {torch.cuda.get_device_name(i)}")
 # Use the first available GPU
-device = torch.device("cuda")  # This will select cuda:0 by default if multiple GPUs are available
+device = torch.device("cuda")
 print(device)
 real_features = torch.load('/research/d2/rshr/plappert/features/imagenet/real_features_imagenet.pt')
 """    
@@ -196,7 +196,7 @@ def ucb_select_arm(counts, t_samples, coverage_data, real_features, r_X_i, C=0.0
     
         # Calculate the UCB coverage
         ucb_values[i] = np.mean(1 - (V-exploration_term)**M )
-    # Print UCB values with full precision
+   
     print("samples ",t_samples)
     print([f"{ucb_value:.16f}" for ucb_value in ucb_values])
     return np.argmax(ucb_values)
@@ -225,8 +225,7 @@ def run_ucb(real_features, gen_features_list, metric_type="coverage",algorithm_t
             gen_features_list[arm] = torch.tensor(np.random.permutation(gen_features_list[arm].cpu().numpy()))
 
     ground_truth=calculate_ground_truth_filtered(real_features,gen_features_list)
-    file_path = f'/research/d2/rshr/plappert/Masterthesis/coverage/ground_truth_{algorithm_type}_{metric_type}_imagenet_{seed}.txt'  # Replace with your desired file path
-
+    file_path = f'/research/d2/rshr/plappert/Masterthesis/coverage/ground_truth_{algorithm_type}_{metric_type}_imagenet_{seed}.txt'  
     # Write ground_truth data to a text file
     with open(file_path, 'w') as file:
         file.write("Ground Truth Values:\n")
